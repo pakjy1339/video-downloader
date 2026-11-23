@@ -2,7 +2,7 @@
 
 <h1 align="center">Video Downloader</h1>
 
-<p align="center">영상 링크를 붙여넣으면 내 컴퓨터 <b>다운로드 폴더</b>로 바로 저장됩니다.<br>
+<p align="center">링크를 붙여넣으면 영상·사진·GIF가 내 컴퓨터 <b>다운로드 폴더</b>로 바로 저장됩니다.<br>
 YouTube · Vimeo · Instagram · TikTok · X · Pinterest · TVCF · Behance</p>
 
 ---
@@ -84,7 +84,15 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/pak
 2. **화질 고르기** — `Best`는 가장 높은 화질, `MP3`는 소리만. 프리미어에서 쓸 거면 **Convert to H.264**를 켜세요.
 3. **Download** — 끝나면 `다운로드/VideoDownloader` 폴더에 저장돼요. 오른쪽 위 **Downloads** 버튼으로 바로 열 수 있어요.
 
-Behance·핀터레스트 링크는 그 안의 영상들이 자동으로 풀려 들어옵니다. (Behance는 아래 확장 프로그램 필요)
+### 사진·GIF 골라 받기
+
+인스타그램·핀터레스트·Behance 링크를 넣으면 그 안의 **영상과 사진이 썸네일로** 쭉 나옵니다. (Behance는 아래 확장 프로그램 필요)
+
+- 썸네일을 눌러 **체크/해제** → 체크한 것만 받아요.
+- 위쪽 버튼: `All`(전부) · `Videos`(영상만) · `Photos`(사진만) · `None`(전부 해제)
+- 사진은 원본 크기로 `다운로드/VideoDownloader/Images` 폴더에 따로 저장돼요.
+- 이미지 주소(`.jpg` `.png` `.gif` 등)를 바로 붙여넣어도 받아져요.
+- 영상을 GIF로 받고 싶으면 화질에서 **GIF**를 고르세요. (앞 60초까지, 가로 480px — GIF는 용량이 커요)
 
 ---
 
@@ -105,6 +113,12 @@ Behance 프로젝트 링크에서 영상만 골라 받으려면 크롬(또는 �
 8. Behance 링크를 붙여넣어 영상 목록이 뜨면 완료!
 
 > 크롬을 켤 때 "개발자 모드 확장 프로그램 사용 중지" 알림이 뜨면 **닫기**(X)를 누르면 됩니다. 사용 중지를 누르면 Behance가 안 돼요.
+
+**확장 프로그램 업데이트** (Behance 사진이 안 나오고 "Update the Behance extension" 안내가 뜰 때)
+1. 위 1~2번처럼 `behance-extension.zip`을 다시 받아 압축을 풉니다.
+2. 새 폴더 안의 파일들을 **문서/behance-extension** 폴더에 덮어씁니다.
+3. `chrome://extensions` → **Video Downloader – Behance**의 새로고침(↻) 버튼 → 다운로더 탭 새로고침.
+   (버전이 1.1 이상이면 최신이에요)
 
 ---
 

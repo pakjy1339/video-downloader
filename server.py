@@ -180,37 +180,67 @@ def expand_pinterest(url):
         vl.sort(key=lambda v: ((v.get("height") or 0) * (v.get("width") or 0), v["url"].endswith(".mp4")), reverse=True)
         return vl[0]["url"] if vl else None
 
-    vids = []
-    # 1) 여러 장짜리(캐러셀) 핀
+    def img_big(images):
+        """원본 이미지(GIF 핀이면 .gif) 주소."""
+        im = images or {}
+        if (im.get("orig") or {}).get("url"):
+            return im["orig"]["url"]
+        c = [v for v in im.values() if isinstance(v, dict) and v.get("url")]
+        return max(c, key=lambda v: v.get("width") or 0)["url"] if c else None
+
+    def img_small(images):
+        im = images or {}
+        return (im.get("474x") or im.get("564x") or im.get("236x") or {}).get("url") or img_big(im)
+
+    def vid_thumb(video_list):
+        return next((v.get("thumbnail") for v in (video_list or {}).values() if isinstance(v, dict) and v.get("thumbnail")), None)
+
+    raw = []   # (종류, 받을 주소, 미리보기 이미지)
+    # 1) 여러 장짜리(캐러셀) 핀: 장마다 영상 또는 사진
     for s in (d.get("carousel_data") or {}).get("carousel_slots") or []:
         u = best((s.get("videos") or {}).get("video_list"))
         if u:
-            vids.append(u)
-    # 2) 스토리(아이디어) 핀: 여러 페이지에 영상이 하나씩 있을 수 있음
+            raw.append(("video", u, img_small(s.get("images"))))
+        elif img_big(s.get("images")):
+            raw.append(("image", img_big(s.get("images")), img_small(s.get("images"))))
+    # 2) 스토리(아이디어) 핀: 페이지마다 영상 또는 사진
     for page in (d.get("story_pin_data") or {}).get("pages") or []:
         for b in page.get("blocks") or []:
-            u = best((b.get("video") or {}).get("video_list"))
+            vl = (b.get("video") or {}).get("video_list")
+            u = best(vl)
             if u:
-                vids.append(u)
+                raw.append(("video", u, vid_thumb(vl)))
+            elif img_big((b.get("image") or {}).get("images")):
+                ims = b["image"]["images"]
+                raw.append(("image", img_big(ims), img_small(ims)))
     # 3) 다른 사이트 영상을 저장한 핀(비메오·유튜브 등): 삽입 주소 또는 원래 링크
-    if not vids and not d.get("videos"):
+    if not raw and not d.get("videos"):
         src = (d.get("embed") or {}).get("src") or ""
         link = d.get("link") or ""
         for u in (src, link):
             if re.search(r"(vimeo\.com|youtube\.com|youtu\.be|dailymotion\.com|tiktok\.com|instagram\.com|wistia|loom\.com|streamable\.com|twitch\.tv|x\.com|twitter\.com)/", u):
-                vids.append(fix_url(re.sub(r"^http://", "https://", u)))
+                raw.append(("video", fix_url(re.sub(r"^http://", "https://", u)), img_small(d.get("images"))))
                 break
-    if not vids:
+    # 4) 사진·GIF 핀
+    if not raw and not d.get("videos") and img_big(d.get("images")):
+        raw.append(("image", img_big(d.get("images")), img_small(d.get("images"))))
+    if not raw:
         return None   # 일반 영상 핀 → yt-dlp가 그대로 처리
     desc = (d.get("description") or "").strip()
     if len(desc) > 80:
         desc = desc[:80].rsplit(" ", 1)[0]
     seo = (d.get("seo_title") or "").split(" | ")[0].strip()
     title = (d.get("title") or d.get("grid_title") or desc or seo or "Pinterest pin").strip()
-    imgs = d.get("images") or {}
-    img = (imgs.get("orig") or imgs.get("736x") or imgs.get("474x") or {}).get("url", "")
-    return {"t": title, "img": img, "site": "Pinterest",
-            "v": [[u, f"{title} {i + 1}" if len(vids) > 1 else title] for i, u in enumerate(vids)]}
+    return make_result(title, img_small(d.get("images")) or "", "Pinterest", raw, "https://www.pinterest.com/")
+
+
+def make_result(title, img, site, raw, referer=""):
+    """풀어낸 결과 → 화면에 보낼 목록. 미리보기 이미지는 서버를 거쳐 보여줌(사이트가 직접 표시를 막는 경우 대비)."""
+    items = []
+    for i, (kind, u, th) in enumerate(raw, 1):
+        items.append({"u": u, "k": kind, "n": f"{title} {i}" if len(raw) > 1 else title,
+                      "th": "/thumb/" + register_thumb({"thumbnail": th, "webpage_url": referer}) if th else ""})
+    return {"t": title, "img": img, "site": site, "items": items}
 
 
 TVCF_RE = re.compile(r"^https?://(?:www\.)?tvcf\.co\.kr/play/", re.I)
@@ -244,29 +274,43 @@ def split_item(url):
     return (url[:m.start()], int(m[1])) if m else (url, None)
 
 
-def has_video(e):
-    return any(f.get("vcodec") not in (None, "none") for f in e.get("formats") or [])
+def ig_image(thumbs, target=None):
+    """인스타 이미지 후보 중: target 없으면 가장 큰 원본, 있으면 그 크기에 가까운 것. 잘린(정사각 크롭) 버전은 피함."""
+    def size(u):
+        stp = re.search(r"stp=([^&]+)", u)
+        stp = urllib.parse.unquote(stp[1]) if stp else ""
+        m = re.search(r"_[ps](\d+)x\d+", stp)
+        return bool(re.match(r"c\d", stp)), int(m[1]) if m else 100000
+    c = [(size(t["url"]), t["url"]) for t in thumbs if t.get("url")]
+    c = [x for x in c if not x[0][0]] or c
+    if not c:
+        return None
+    if target:
+        return min(c, key=lambda x: abs(x[0][1] - target))[1]
+    return max(c, key=lambda x: x[0][1])[1]
 
 
 def expand_instagram(url):
+    """인스타 게시물 → 장마다 영상/사진 목록. 영상 한 개짜리 게시물은 None(→ yt-dlp가 그대로 처리)."""
     m = IG_RE.match(url)
     if not m:
         return None
     post = f"https://www.instagram.com/p/{m[1]}/"
-    with yt_dlp.YoutubeDL({**base_opts(), "ignoreerrors": True, "quiet": True, "no_warnings": True}) as ydl:
-        info = ydl.extract_info(post, download=False)
-    if not info:
-        return None   # 그대로 yt-dlp에 맡김(에러 메시지도 거기서)
-    if info.get("_type") != "playlist":
-        return None   # 영상 한 개짜리
-    vids = [(n, e) for n, e in enumerate(info.get("entries") or [], 1) if e and has_video(e)]
-    if not vids:
-        return {"error": "This Instagram post has only photos — no videos to download."}
+    with yt_dlp.YoutubeDL({**base_opts(), "quiet": True, "no_warnings": True}) as ydl:
+        info = ydl.extract_info(post, download=False, process=False)   # process=False: 사진 장도 버리지 않고 받음
+    multi = info.get("_type") == "playlist"
+    raw = []
+    for n, e in enumerate(list(info.get("entries") or []) if multi else [info], 1):
+        th = e.get("thumbnails") or ([{"url": e["thumbnail"]}] if e.get("thumbnail") else [])
+        if e.get("formats"):
+            raw.append(("video", f"{post}#vd-item={n}" if multi else post, ig_image(th, 480)))
+        elif th:
+            raw.append(("image", ig_image(th), ig_image(th, 480)))
+    if not raw or (not multi and raw[0][0] == "video"):
+        return None
     desc = (info.get("description") or "").strip().splitlines()
-    title = (desc[0] if desc else "") or info.get("title") or "Instagram post"
-    title = title[:80]
-    return {"t": title, "img": vids[0][1].get("thumbnail") or "", "site": "Instagram",
-            "v": [[f"{post}#vd-item={n}", f"{title} ({k}-{len(vids)})"] for k, (n, e) in enumerate(vids, 1)]}
+    title = ((desc[0] if desc else "") or info.get("title") or "Instagram post")[:80]
+    return make_result(title, "", "Instagram", raw, "https://www.instagram.com/")
 
 
 def extract(ydl, url, name=""):
@@ -451,6 +495,85 @@ def to_h264(path, job_id):
     raise RuntimeError("H.264 conversion failed")
 
 
+GIF_MAX_SEC = 60   # GIF는 용량이 금방 커져서 앞 60초까지만
+
+
+def to_gif(path, job_id):
+    """영상 → GIF (12fps, 가로 최대 480px, 색 팔레트 최적화). GIF는 용량이 커서 작게."""
+    src = Path(path)
+    out = src.with_suffix(".gif")
+    update(job_id, status="converting", phase="Converting to GIF")
+    vf = ("fps=12,scale='min(480,iw)':-2:flags=lanczos,split[a][b];"
+          "[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4")
+    cmd = [FFMPEG, "-y", "-loglevel", "error", "-t", str(GIF_MAX_SEC), "-i", str(src), "-vf", vf, "-loop", "0", str(out)]
+    r = subprocess.run(cmd, capture_output=True, creationflags=NOWIN)
+    if r.returncode != 0:
+        raise RuntimeError("GIF conversion failed")
+    src.unlink(missing_ok=True)
+    return str(out)
+
+
+# ── 사진 받기 ─────────────────────────────────────────────
+IMG_EXT = {"image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp", "image/avif": ".avif",
+           "image/heic": ".heic"}
+IMG_MAX = 200_000_000
+
+
+def public_host(url):
+    """내부망 주소(공유기·사내 서버 등)는 받지 않음 — 팀 서버가 사내망을 대신 열어보는 걸 막기 위해."""
+    import ipaddress
+    p = urlparse(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        return False
+    try:
+        addrs = {a[4][0] for a in socket.getaddrinfo(p.hostname, None)}
+    except OSError:
+        return False
+    return all(ipaddress.ip_address(a.split("%")[0]).is_global for a in addrs)
+
+
+def safe_name(s):
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", s or "")
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    return s[:150] or "image"
+
+
+def run_image_job(job_id, url):
+    try:
+        if not public_host(url):
+            raise RuntimeError("This image address can't be downloaded.")
+        update(job_id, status="downloading", phase="Photo", percent=0)
+        req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "image/avif,image/webp,image/*,*/*;q=0.8"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            ctype = (r.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            total = int(r.headers.get("Content-Length") or 0)
+            buf = bytearray()
+            while chunk := r.read(256 * 1024):
+                buf += chunk
+                if len(buf) > IMG_MAX:
+                    raise RuntimeError("Image is too large.")
+                if total:
+                    update(job_id, percent=round(len(buf) / total * 100, 1))
+        data = bytes(buf)
+        if not is_image(data) and not ctype.startswith("image/"):
+            raise RuntimeError("This link isn't an image.")
+        ext = IMG_EXT.get(ctype) or (os.path.splitext(urlparse(url).path)[1].lower() if re.search(r"\.(jpe?g|png|gif|webp|avif|heic)$", urlparse(url).path, re.I) else ".jpg")
+        if data[:4] == b"GIF8":
+            ext = ".gif"
+        job = JOBS[job_id]
+        out_dir = SAVE_DIR / "Images" if job.get("owner", "127.0.0.1") in LOCAL_IPS else TEAM_DIR / job_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        tag = __import__("hashlib").md5(url.encode()).hexdigest()[:8]
+        path = out_dir / f"{safe_name(job.get('name') or job.get('title'))} [{tag}]{ext}"
+        path.write_bytes(data)
+        t = THUMBS.get((job.get("thumb") or "").rsplit("/", 1)[-1])
+        if t:
+            t["file"] = str(path)
+        update(job_id, status="done", percent=100, phase="Done", filename=path.name, path=str(path))
+    except Exception as e:
+        update(job_id, status="error", phase="Failed", error=friendly_error(e))
+
+
 def run_job(job_id, url, quality, h264):
     def hook(d):
         if d["status"] == "downloading":
@@ -470,6 +593,8 @@ def run_job(job_id, url, quality, h264):
     if quality == "audio":
         opts["format"] = "ba/b"
         opts["postprocessors"] = [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "320"}]
+    elif quality == "gif":   # GIF는 소리가 없고 크기가 커지므로 720p 이하 영상만 받아서 변환
+        opts["format"] = "bv*[height<=720]/b[height<=720]/wv*/w"
     else:
         h = int(quality) if quality.isdigit() else 99999
         opts["format"] = f"bv*[height<={h}]+ba/b[height<={h}]/bv*+ba/b"
@@ -483,7 +608,9 @@ def run_job(job_id, url, quality, h264):
             update(job_id, title=info.get("title") or url, thumb=thumb, site=info.get("extractor_key") or "")
             info = ydl.process_ie_result(info, download=True)
             path = (info.get("requested_downloads") or [{}])[0].get("filepath") or ydl.prepare_filename(info)
-        if quality != "audio" and h264:
+        if quality == "gif":
+            path = to_gif(path, job_id)
+        elif quality != "audio" and h264:
             path = to_h264(path, job_id)
         # 썸네일을 못 구했으면 받은 파일에서 캡처할 수 있게 경로 등록
         t = THUMBS.get(thumb.rsplit("/", 1)[-1])
@@ -502,8 +629,21 @@ def start_job(url, quality, h264, label="", title="", thumb="", name="", owner="
         JOBS[job_id] = {"id": job_id, "owner": owner, "url": url, "title": name or title or url, "name": name, "thumb": thumb, "site": "",
                         "h264": h264, "quality": quality, "label": label, "status": "queued",
                         "percent": 0, "phase": "Queued", "speed": "", "eta": "", "filename": "", "error": ""}
-    threading.Thread(target=run_job, args=(job_id, url, quality, h264), daemon=True).start()
+    if quality == "image":
+        with LOCK:
+            JOBS[job_id]["h264"] = False
+            if not thumb:
+                JOBS[job_id]["thumb"] = "/thumb/" + _thumb_for(url)
+        threading.Thread(target=run_image_job, args=(job_id, url), daemon=True).start()
+    else:
+        threading.Thread(target=run_job, args=(job_id, url, quality, h264), daemon=True).start()
     return job_id
+
+
+def _thumb_for(url):
+    key = uuid.uuid4().hex[:12]
+    THUMBS[key] = {"cands": [url], "referer": "", "stream": None, "file": None, "data": None, "lock": threading.Lock()}
+    return key
 
 
 def open_path(p, select=False):
@@ -696,6 +836,13 @@ class Handler(BaseHTTPRequestHandler):
                                  str(data.get("thumb", "")) if one else "",
                                  str(names.get(u) or "")[:200], self.owner)
                        for u in urls]
+                # 사진: [{url, name, thumb}]
+                for im in (data.get("images") or [])[:500]:
+                    if isinstance(im, dict) and str(im.get("url", "")).startswith(("http://", "https://")):
+                        ids.append(start_job(str(im["url"]), "image", False, "Photo", "", str(im.get("thumb") or ""),
+                                             str(im.get("name") or "")[:200], self.owner))
+                if not ids:
+                    return self.send_json({"error": "Nothing selected."}, 400)
                 self.send_json({"ids": ids})
             elif self.path == "/api/open":
                 if not self.local:   # 이 PC의 탐색기를 다른 사람이 열 수는 없음

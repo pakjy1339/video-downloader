@@ -371,12 +371,14 @@ def register_thumb(info):
         u = t.get("url")
         if u and u not in cands:
             cands.append(u)
-    # 캡처용 스트림: 영상이 있는 포맷 중 가장 작은 것 (빠름)
+    # 캡처용 스트림: 영상이 있는 포맷 중 가장 작은 것 (빠름).
+    # 코덱 정보가 없는 포맷(Behance·Adobe 영상 등, vcodec=None)도 포함 — 소리만 있는 것("none")만 뺌.
+    # 일반 파일(mp4) 주소를 스트리밍(m3u8)보다 먼저 씀.
     stream = None
-    vids = [f for f in info.get("formats") or [] if f.get("url") and f.get("vcodec") not in (None, "none")
+    vids = [f for f in info.get("formats") or [] if f.get("url") and f.get("vcodec") != "none"
             and (f.get("protocol") or "").split("+")[0] in ("https", "http", "m3u8", "m3u8_native")]
     if vids:
-        f = min(vids, key=lambda f: f.get("height") or 9999)
+        f = min(vids, key=lambda f: ((f.get("protocol") or "").startswith("m3u8"), f.get("height") or 9999))
         stream = (f["url"], f.get("http_headers") or {})
     key = uuid.uuid4().hex[:12]
     with LOCK:

@@ -266,9 +266,8 @@
     <div class="pick" id="pick" hidden>
       <div class="pick-bar">
         <button class="fb" data-f="all">All</button>
-        <button class="fb" data-f="video" id="fbVid">Videos</button>
-        <button class="fb" data-f="image" id="fbImg">Photos</button>
-        <button class="fb" data-f="none">None</button>
+        <button class="fb" data-f="video" id="fbVid">Video</button>
+        <button class="fb" data-f="image" id="fbImg">Image</button>
         <span class="cnt num" id="pickCnt"></span>
       </div>
       <div class="tiles" id="tiles"></div>
@@ -424,12 +423,38 @@ function renderPick() {
     <button class="tile${it.on ? " on" : ""}" data-i="${i}" title="${esc(it.n)}">
       ${it.k === "image" ? ICON_IMG : ICON_FILM}
       ${it.th ? `<img src="${esc(it.th)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}
-      <span class="kind">${it.k === "image" ? MINI_IMG + "Photo" : MINI_PLAY + "Video"}</span>
+      <span class="kind">${it.k === "image" ? MINI_IMG + "Image" : MINI_PLAY + "Video"}</span>
       <span class="ck">${CHECK}</span>
     </button>`).join("");
-  $("fbVid").textContent = `Videos ${nv}`; $("fbVid").disabled = !nv;
-  $("fbImg").textContent = `Photos ${ni}`; $("fbImg").disabled = !ni;
+  $("fbVid").textContent = `Video ${nv}`; $("fbVid").disabled = !nv;
+  $("fbImg").textContent = `Image ${ni}`; $("fbImg").disabled = !ni;
   updatePick();
+  fillVideoThumbs();
+}
+// 썸네일이 없는 영상(Behance 임베드 등)은 서버에 영상 정보를 물어 썸네일을 채움 (2개씩 동시에)
+let thumbRun = null;
+function fillVideoThumbs() {
+  const pick = PICK;
+  if (!pick || thumbRun === pick) return;
+  thumbRun = pick;
+  const todo = pick.items.filter(i => i.k === "video" && !i.th && !i.tried);
+  const worker = async () => {
+    for (let it; (it = todo.shift()) && PICK === pick; ) {
+      it.tried = true;
+      try {
+        const info = await api("/api/info", { url: it.u });
+        if (PICK !== pick || !info.thumb) continue;
+        it.th = info.thumb;
+        const tile = document.querySelector(`#tiles .tile[data-i="${pick.items.indexOf(it)}"]`);
+        if (tile && !tile.querySelector("img")) {
+          const img = document.createElement("img");
+          img.alt = ""; img.referrerPolicy = "no-referrer"; img.onerror = () => img.remove(); img.src = it.th;
+          tile.insertBefore(img, tile.querySelector(".kind"));
+        }
+      } catch {}
+    }
+  };
+  worker(); worker();
 }
 function updatePick() {
   const { sel, vids, imgs } = pickState();
@@ -443,8 +468,8 @@ function updatePick() {
   $("vMax").innerHTML = `<b class="num">${String(total).padStart(2, "0")}</b><span>${total === 1 ? "item" : "items"}<br>selected</span>`;
   $("qWrap").hidden = !vids;
   $("imgNote").hidden = !imgs;
-  $("imgNote").innerHTML = IS_LOCAL ? "Photos are saved in original size to <b>Downloads/VideoDownloader/Images</b>."
-                                    : "Photos are saved in original size to your Downloads folder.";
+  $("imgNote").innerHTML = IS_LOCAL ? "Images are saved in original size to <b>Downloads/VideoDownloader/Images</b>."
+                                    : "Images are saved in original size to your Downloads folder.";
   $("dlLabel").textContent = total ? `Download ${total}` : "Download";
   $("btnDl").disabled = !total;
 }
@@ -456,7 +481,9 @@ $("tiles").onclick = e => {
 document.querySelector("#pick .pick-bar").onclick = e => {
   const b = e.target.closest(".fb"); if (!b || !PICK) return;
   const f = b.dataset.f;
-  PICK.items.forEach(i => { i.on = f === "all" || i.k === f; });
+  // All: 전부 선택 / 이미 전부 선택돼 있으면 전부 해제
+  const allOn = PICK.items.every(i => i.on);
+  PICK.items.forEach(i => { i.on = f === "all" ? !allOn : i.k === f; });
   renderPick();
 };
 function clearPick() { PICK = null; renderPick(); $("btnDl").disabled = false; }
@@ -512,7 +539,7 @@ async function loadInfo(skip) {
     PICK = { items, plain, src: srcInfo };
     pv.classList.add("show");
     const nv = items.filter(i => i.k === "video").length, ni = items.length - nv;
-    const parts = [nv && `${nv} video${nv > 1 ? "s" : ""}`, ni && `${ni} photo${ni > 1 ? "s" : ""}`, plain.length && `${plain.length} other link${plain.length > 1 ? "s" : ""}`].filter(Boolean);
+    const parts = [nv && `${nv} video${nv > 1 ? "s" : ""}`, ni && `${ni} image${ni > 1 ? "s" : ""}`, plain.length && `${plain.length} other link${plain.length > 1 ? "s" : ""}`].filter(Boolean);
     setPreview({ thumb: srcInfo?.img || items.find(i => i.th)?.th || "", site: srcInfo ? srcInfo.site : "Batch",
                  title: srcInfo ? srcInfo.t : `${list.length} links`,
                  meta: `${parts.join(" · ")} found. Click to choose what to download.` });
@@ -585,7 +612,7 @@ async function download() {
 
 function jobHTML(j) {
   const audio = j.quality === "audio", photo = j.quality === "image", gif = j.quality === "gif";
-  const fmt = (j.label || (audio ? "MP3" : photo ? "Photo" : gif ? "GIF" : j.quality === "best" ? "Best" : LABEL(+j.quality)))
+  const fmt = (j.label || (audio ? "MP3" : photo ? "Image" : gif ? "GIF" : j.quality === "best" ? "Best" : LABEL(+j.quality)))
             + (j.h264 && !audio && !photo && !gif ? " · H.264" : "");
   // 완료되면 주소를 바꿔 다시 요청 → 그때까지 못 구한 썸네일은 받은 파일에서 캡처
   const src = j.thumb ? esc(j.thumb + (j.status === "done" ? "?f=1" : "")) : "";

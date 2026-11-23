@@ -89,7 +89,7 @@ powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/pak
 인스타그램·핀터레스트·Behance 링크를 넣으면 그 안의 **영상과 사진이 썸네일로** 쭉 나옵니다. (Behance는 아래 확장 프로그램 필요)
 
 - 썸네일을 눌러 **체크/해제** → 체크한 것만 받아요.
-- 위쪽 버튼: `All`(전부) · `Videos`(영상만) · `Photos`(사진만) · `None`(전부 해제)
+- 위쪽 버튼: `All`(전부 — 한 번 더 누르면 전부 해제) · `Video`(영상만) · `Image`(사진만)
 - 사진은 원본 크기로 `다운로드/VideoDownloader/Images` 폴더에 따로 저장돼요.
 - 이미지 주소(`.jpg` `.png` `.gif` 등)를 바로 붙여넣어도 받아져요.
 - 영상을 GIF로 받고 싶으면 화질에서 **GIF**를 고르세요. (앞 60초까지, 가로 480px — GIF는 용량이 커요)

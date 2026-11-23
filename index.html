@@ -350,7 +350,8 @@ function expandBehance(url) {
 const PINTEREST = /^https?:\/\/((?:[\w-]+\.)?pinterest\.[a-z.]+\/pin\/|pin\.it\/)/i;
 const TVCF = /^https?:\/\/(www\.)?tvcf\.co\.kr\/play\//i;
 // skip: 이번 불러오기에서 이미 풀어본 링크(한 개짜리 핀 등은 같은 불러오기 안에서 다시 묻지 않음)
-const needsExpand = (u, skip) => !(skip && skip.has(u)) && (BEHANCE.test(u) || PINTEREST.test(u) || TVCF.test(u));
+const INSTA_POST = /^https?:\/\/(www\.)?instagram\.com\/([\w.]+\/)?p\/[\w-]+\/?(\?[^#]*)?$/i;   // 캐러셀일 수 있는 게시물(풀어낸 #vd-item 링크는 제외)
+const needsExpand = (u, skip) => !(skip && skip.has(u)) && (BEHANCE.test(u) || PINTEREST.test(u) || TVCF.test(u) || INSTA_POST.test(u));
 async function expandOne(u) {
   if (BEHANCE.test(u)) return expandBehance(u);
   try { const r = await api("/api/expand", { url: u }); return r.v && r.v.length ? r : null; }
@@ -413,7 +414,7 @@ async function loadInfo(skip) {
   $("vTitle").innerHTML = '<div class="sk" style="width:85%;height:20px"></div><div class="sk" style="width:55%;height:20px;margin-top:8px"></div>';
   try {
     const info = await api("/api/info", { url: list[0] });
-    if (NAMES[list[0]] && /^(Behance|Pinterest|TVCF|Generic|HTML5MediaEmbed)$/.test(info.site || "")) info.title = NAMES[list[0]];
+    if (NAMES[list[0]] && /^(Behance|Pinterest|TVCF|Instagram|Generic|HTML5MediaEmbed)$/.test(info.site || "")) info.title = NAMES[list[0]];
     current = info;
     pv.classList.remove("skeleton");
     const top = info.heights && info.heights[0];

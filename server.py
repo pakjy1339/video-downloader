@@ -233,6 +233,55 @@ def expand_tvcf(url):
     return {"t": title, "img": img[0] if img else "", "site": "TVCF", "v": [[best, title]]}
 
 
+# 인스타 여러 장짜리(캐러셀) 게시물: 사진이 하나라도 섞이면 통째로 실패하므로 영상만 골라 하나씩 받음.
+# 풀어낸 링크는 "게시물주소#vd-item=N" (N번째 장) 형태.
+IG_RE = re.compile(r"^https?://(?:www\.)?instagram\.com/(?:[\w.]+/)?p/([\w-]+)", re.I)
+ITEM_RE = re.compile(r"#vd-item=(\d+)$")
+
+
+def split_item(url):
+    m = ITEM_RE.search(url)
+    return (url[:m.start()], int(m[1])) if m else (url, None)
+
+
+def has_video(e):
+    return any(f.get("vcodec") not in (None, "none") for f in e.get("formats") or [])
+
+
+def expand_instagram(url):
+    m = IG_RE.match(url)
+    if not m:
+        return None
+    post = f"https://www.instagram.com/p/{m[1]}/"
+    with yt_dlp.YoutubeDL({**base_opts(), "ignoreerrors": True, "quiet": True, "no_warnings": True}) as ydl:
+        info = ydl.extract_info(post, download=False)
+    if not info:
+        return None   # 그대로 yt-dlp에 맡김(에러 메시지도 거기서)
+    if info.get("_type") != "playlist":
+        return None   # 영상 한 개짜리
+    vids = [(n, e) for n, e in enumerate(info.get("entries") or [], 1) if e and has_video(e)]
+    if not vids:
+        return {"error": "This Instagram post has only photos — no videos to download."}
+    desc = (info.get("description") or "").strip().splitlines()
+    title = (desc[0] if desc else "") or info.get("title") or "Instagram post"
+    title = title[:80]
+    return {"t": title, "img": vids[0][1].get("thumbnail") or "", "site": "Instagram",
+            "v": [[f"{post}#vd-item={n}", f"{title} ({k}-{len(vids)})"] for k, (n, e) in enumerate(vids, 1)]}
+
+
+def extract(ydl, url, name=""):
+    """정보 가져오기. 캐러셀의 N번째 장이면 그 장만."""
+    base, item = split_item(url)
+    if item:
+        ydl.params["playlist_items"] = str(item)
+    info = ydl.extract_info(fix_url(base), download=False)
+    if item:
+        info = next(e for e in info.get("entries") or [] if e)
+        if name:
+            info["title"] = name
+    return tidy_info(info, base, name)
+
+
 def tidy_info(info, url, name=""):
     """Behance 자체 영상(Adobe 플레이어)·일반 임베드는 제목/ID가 지저분하므로 정리."""
     if "wowza.tvcf.co.kr" in url:
@@ -363,7 +412,7 @@ def image_type(b):
 
 def get_info(url):
     with yt_dlp.YoutubeDL({**base_opts(), "noplaylist": True}) as ydl:
-        info = tidy_info(ydl.extract_info(fix_url(url), download=False), url)
+        info = extract(ydl, url)
     sizes = {}
     for f in info.get("formats") or []:
         h = f.get("height")
@@ -429,7 +478,7 @@ def run_job(job_id, url, quality, h264):
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             update(job_id, phase="Fetching info")
-            info = tidy_info(ydl.extract_info(fix_url(url), download=False), url, JOBS[job_id].get("name", ""))
+            info = extract(ydl, url, JOBS[job_id].get("name", ""))
             thumb = JOBS[job_id].get("thumb") or "/thumb/" + register_thumb(info)
             update(job_id, title=info.get("title") or url, thumb=thumb, site=info.get("extractor_key") or "")
             info = ydl.process_ie_result(info, download=True)
@@ -636,7 +685,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(get_info(data["url"].strip()))
             elif self.path == "/api/expand":
                 u = str(data.get("url", "")).strip()
-                self.send_json((expand_tvcf(u) if TVCF_RE.match(u) else expand_pinterest(u)) or {"v": []})
+                fn = expand_tvcf if TVCF_RE.match(u) else expand_instagram if IG_RE.match(u) else expand_pinterest
+                self.send_json(fn(u) or {"v": []})
             elif self.path == "/api/download":
                 urls = [u.strip() for u in data.get("urls", []) if u.strip()]
                 one = len(urls) == 1

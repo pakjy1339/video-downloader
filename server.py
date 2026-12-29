@@ -122,6 +122,30 @@ def base_opts():
     return opts
 
 
+def _vimeo_plain_requests():
+    """비메오가 yt-dlp의 브라우저 흉내(impersonate) 요청을 403으로 거절해서, 비메오만 일반 요청으로 보냄."""
+    try:
+        from yt_dlp.extractor.vimeo import VimeoBaseInfoExtractor as V
+        orig = V._request_webpage
+
+        def plain(self, *args, **kw):
+            kw.pop("impersonate", None)
+            kw.pop("require_impersonation", None)
+            for wait in (1.5, 3, None):   # 공개 영상도 가끔 401을 주므로 최대 2번만 다시 시도
+                try:
+                    return orig(self, *args, **kw)
+                except yt_dlp.utils.ExtractorError as e:
+                    if wait is None or getattr(e.cause, "status", None) != 401:
+                        raise
+                    time.sleep(wait)
+        V._request_webpage = plain
+    except Exception as e:   # yt-dlp 내부 구조가 바뀌어도 다른 사이트는 계속 동작
+        print("vimeo patch skipped:", e)
+
+
+_vimeo_plain_requests()
+
+
 def fix_url(url):
     """vimeo.com 일반 링크는 로그인을 요구하므로 플레이어 주소로 바꿈."""
     m = re.match(r"https?://(?:www\.)?vimeo\.com/(?:channels/[^/]+/|showcase/\d+/video/)?(\d+)(?:/([0-9a-f]+))?", url)
@@ -145,8 +169,10 @@ def friendly_error(e):
     low = msg.lower()
     if "private video" in low:
         return "Private video. Only people the owner shared it with can watch it."
-    if "[vimeo]" in low and ("401" in low or "403" in low):
+    if "[vimeo]" in low and "http error 401" in low:
         return "Vimeo refused this video. It's private or limited by its owner."
+    if "[vimeo]" in low and ("http error 403" in low or "http error 429" in low or "tls fingerprint" in low):
+        return "Vimeo is blocking downloads right now. Try again later."
     if "sign in to confirm your age" in low or "age-restricted" in low:
         return "Age-restricted video. It needs a signed-in account."
     if "video unavailable" in low or "has been removed" in low:
